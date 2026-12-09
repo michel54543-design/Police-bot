@@ -31,8 +31,8 @@ BASE_DIR = Path(__file__).resolve().parent
 QUESTIONS_PATH = BASE_DIR / "captcha_questions.json"
 STATE_PATH = BASE_DIR / "join_state.json"
 RAID_STATE_PATH = BASE_DIR / "raid_state.json"
-CAPTCHA_TIMEOUT_SECONDS = 30
-HIDDEN_CAPTCHA_TIMEOUT_SECONDS = 30
+CAPTCHA_TIMEOUT_SECONDS = 120
+HIDDEN_CAPTCHA_TIMEOUT_SECONDS = 5 * 60
 GROUP_NOTICE_SECONDS = 15
 RAID_WINDOW_SECONDS = 10
 RAID_THRESHOLD = 16
@@ -335,7 +335,7 @@ def make_question() -> tuple[dict[str, Any], InlineKeyboardMarkup, int]:
 
 def captcha_text(question: dict[str, Any]) -> str:
     return (
-        "⚔️ Викинг-вахтёр | Проверка новичка\n\n"
+        "🛡 Police | Проверка нового участника\n\n"
         "Для защиты группы ответьте на вопрос.\n\n"
         "🟨 ВОПРОС\n\n"
         f"{question['question']}\n\n"
@@ -353,7 +353,6 @@ def state_rows() -> list[dict[str, Any]]:
                 "message_id": int(data.get("message_id", 0)),
                 "message_chat_id": int(data.get("message_chat_id", 0)),
                 "correct": int(data["correct"]),
-                "wrong_attempts": int(data.get("wrong_attempts", 0)),
                 "deadline": float(data["deadline"]),
                 "delivery": str(data.get("delivery", "private")),
             }
@@ -440,7 +439,7 @@ def shared_notice_text(chat_id: int) -> str:
     if raid_mode:
         return (
             "🚨 ВНИМАНИЕ! ОБНАРУЖЕНА МАССОВАЯ АТАКА НА ГРУППУ!\n\n"
-            "🛡 Викинг-вахтёр автоматически включил режим «ОСАДА».\n"
+            "🛡 Police Bot автоматически включил режим «ОСАДА».\n"
             "🔒 Все новые участники проходят проверку перед доступом к чату.\n\n"
             f"⏳ Ожидают проверку: {count}\n\n"
             "Если вы только что вступили — нажмите кнопку ниже."
@@ -589,7 +588,6 @@ async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
             "message_id": 0,
             "message_chat_id": 0,
             "correct": correct,
-            "wrong_attempts": 0,
             "deadline": time.time() + HIDDEN_CAPTCHA_TIMEOUT_SECONDS,
             "delivery": "waiting_private",
         }
@@ -602,7 +600,6 @@ async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
         "message_id": captcha_message.message_id,
         "message_chat_id": user_id,
         "correct": correct,
-        "wrong_attempts": 0,
         "deadline": time.time() + HIDDEN_CAPTCHA_TIMEOUT_SECONDS,
         "delivery": "private",
     }
@@ -808,14 +805,8 @@ async def handle_callback(bot: Bot, callback: CallbackQuery) -> None:
         await callback.answer("Ошибка проверки.", show_alert=True)
         return
     if selected != int(data["correct"]):
-        data["wrong_attempts"] = int(data.get("wrong_attempts", 0)) + 1
-        save_state()
-        remaining = 2 - data["wrong_attempts"]
-        if remaining <= 0:
-            await callback.answer("❌ Две ошибки. Викинг-вахтёр не пропускает!", show_alert=True)
-            await kick_user(bot, chat_id, user_id, "wrong_answer")
-        else:
-            await callback.answer("❌ Неверно. Осталась одна попытка.", show_alert=True)
+        await callback.answer("❌ Неверно. Попробуйте ещё раз.", show_alert=True)
+        await kick_user(bot, chat_id, user_id, "wrong_answer")
         return
     await callback.answer("✅ Верно!")
     await pass_user(bot, chat_id, user_id)
@@ -867,7 +858,6 @@ async def restore_pending(bot: Bot) -> None:
             "message_id": message_id,
             "message_chat_id": message_chat_id,
             "correct": correct,
-            "wrong_attempts": 0,
             "deadline": deadline,
             "delivery": delivery,
         }

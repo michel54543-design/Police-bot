@@ -36,7 +36,7 @@ from utils import safe_delete_message
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
-logger = logging.getLogger("viking_vakhter.main")
+logger = logging.getLogger("police.main")
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 if not TOKEN:
@@ -177,7 +177,7 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
             handled = await join_manager.handle_private_start(bot, message.from_user.id)
             if handled:
                 return
-        await message.answer("⚔️ Викинг-вахтёр на посту! Говори, воин.")
+        await message.answer("🛡 Викинг-вахтёр на связи.")
 
     @dp.message(Command("анекдот"))
     async def joke_handler(message: Message) -> None:
@@ -469,7 +469,7 @@ async def main() -> None:
     today_tops_task = asyncio.create_task(today_tops.today_tops_worker(bot))
     attack_alert_task = asyncio.create_task(attack_alerts.attack_alert_worker(bot))
 
-    logger.info("Викинг-вахтёр started as @%s", BOT_USERNAME)
+    logger.info("Police Bot started as @%s", BOT_USERNAME)
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
