@@ -36,7 +36,7 @@ from utils import safe_delete_message
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
-logger = logging.getLogger("police.main")
+logger = logging.getLogger("viking_vakhter.main")
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 if not TOKEN:
@@ -177,7 +177,7 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
             handled = await join_manager.handle_private_start(bot, message.from_user.id)
             if handled:
                 return
-        await message.answer("🛡 Викинг-вахтёр на связи.")
+        await message.answer("⚔️ Викинг-вахтёр на посту! Говори, воин.")
 
     @dp.message(Command("анекдот"))
     async def joke_handler(message: Message) -> None:
