@@ -4,7 +4,7 @@ from aiohttp import web
 
 
 async def health_check(request: web.Request) -> web.Response:
-    return web.json_response({"ok": True, "service": "Police Bot"})
+    return web.json_response({"ok": True, "service": "Викинг-вахтёр"})
 
 
 async def start_web_server() -> web.AppRunner:

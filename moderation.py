@@ -11,6 +11,7 @@ from aiogram.types import ChatPermissions, Message
 
 OFFENSE_WINDOW_SECONDS = 10 * 60
 TEMP_MUTE_SECONDS = 60
+BOT_INSULT_MUTE_SECONDS = 5 * 60
 MAX_OFFENSE_KEYS = 5000
 
 offenses: dict[tuple[int, int], list[float]] = defaultdict(list)
@@ -68,6 +69,15 @@ MUTE_MESSAGES = [
     "\U0001f916 \u0421\u043b\u0438\u0448\u043a\u043e\u043c \u043c\u043d\u043e\u0433\u043e \u043e\u0441\u043a\u043e\u0440\u0431\u043b\u0435\u043d\u0438\u0439. \u041e\u0442\u0434\u044b\u0445\u0430\u0435\u043c 1 \u043c\u0438\u043d\u0443\u0442\u0443.",
 ]
 
+
+BOT_INSULT_JOKES = [
+    "😂 {name}, ты решил поругаться с железным викингом? Топор у меня виртуальный, а мут вполне настоящий!",
+    "⚔️ {name}, даже тролли в WEKINGS сначала здороваются. Пять минут подумай над тактикой общения!",
+    "🤣 {name}, вызвал Викинга-вахтёра на словесную дуэль и проиграл ещё до первого удара.",
+    "🛡️ {name}, за грубость страж ворот отправил тебя на пятиминутную перезагрузку характера.",
+    "😂 {name}, твой язык сегодня быстрее меча. Викинг-вахтёр назначил ему пять минут отдыха!",
+]
+
 WORD_RE = re.compile(r"[0-9A-Za-zА-Яа-яЁё_@]+")
 
 BAD_WORDS = {
@@ -95,6 +105,13 @@ BAD_WORDS = {
     "\u0441\u0443\u043a\u0438",
     "\u0441\u0443\u0447\u043a\u0430",
     "\u0441\u0443\u0447\u0430\u0440\u0430",
+    # Распространённая обсценная лексика и формы, которыми могут оскорблять бота.
+    "\u0431\u043b\u044f", "\u0431\u043b\u044f\u0434\u044c", "\u0431\u043b\u044f\u0434\u0438",
+    "\u0445\u0443\u0439", "\u0445\u0443\u044f", "\u0445\u0443\u0435\u043c", "\u0445\u0443\u0438",
+    "\u043f\u0438\u0437\u0434\u0430", "\u043f\u0438\u0437\u0434\u0435\u0446", "\u043f\u0438\u0437\u0434\u0435\u0442\u044c",
+    "\u0435\u0431\u0430\u0442\u044c", "\u0435\u0431\u0430\u043d\u044b\u0439", "\u0435\u0431\u043b\u0430\u043d",
+    "\u043c\u0443\u0434\u0430\u043a", "\u043c\u0443\u0434\u0430\u043a\u0438", "\u0433\u0430\u043d\u0434\u043e\u043d",
+    "\u0447\u043c\u043e", "\u043d\u0430\u0445\u0443\u0439", "\u0437\u0430\u0435\u0431\u0430\u043b", "\u043e\u0445\u0443\u0435\u0442\u044c",
 }
 
 BAD_PHRASES = {
@@ -294,13 +311,17 @@ def mute_permissions() -> ChatPermissions:
 
 
 async def temporary_mute(bot: Bot, chat_id: int, user_id: int) -> None:
+    await temporary_mute_for(bot, chat_id, user_id, TEMP_MUTE_SECONDS)
+
+
+async def temporary_mute_for(bot: Bot, chat_id: int, user_id: int, duration: int) -> None:
     try:
         await bot.restrict_chat_member(chat_id=chat_id, user_id=user_id, permissions=mute_permissions())
     except Exception as error:
         print("Temporary mute error:", repr(error))
         return
 
-    await asyncio.sleep(TEMP_MUTE_SECONDS)
+    await asyncio.sleep(duration)
 
     try:
         await bot.restrict_chat_member(chat_id=chat_id, user_id=user_id, permissions=unmute_permissions())
@@ -337,6 +358,23 @@ async def handle_bad_language(bot: Bot, message: Message, addressed_to_bot: bool
             targeted=targeted, addressed_to_bot=addressed_to_bot, action="IGNORE_NOT_TARGETED",
         )
         return False
+
+    # Прямое оскорбление самого бота: сразу удаляем сообщение и выдаём мут на 5 минут.
+    # Обычная ругань между игроками продолжает обрабатываться прежними правилами.
+    if addressed_to_bot:
+        log_moderation_decision(
+            message, text=text, meta=meta, bad_markers=bad_markers,
+            targeted=True, addressed_to_bot=True, action="BOT_INSULT_MUTE_300_SECONDS",
+        )
+        try:
+            await message.delete()
+        except Exception as error:
+            logger.warning("Could not delete bot-insult message: %r", error)
+        display_name = message.from_user.full_name or "Воин"
+        joke = random.choice(BOT_INSULT_JOKES).format(name=display_name)
+        await safe_reply(message, f"🛡️ {joke}\n⏳ Мут на 5 минут за оскорбление Викинга-вахтёра.")
+        asyncio.create_task(temporary_mute_for(bot, message.chat.id, message.from_user.id, BOT_INSULT_MUTE_SECONDS))
+        return True
 
     level = register_offense(message.chat.id, message.from_user.id)
     action = "MUTE_60_SECONDS" if level >= 3 else f"WARN_{level}"

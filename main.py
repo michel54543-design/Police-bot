@@ -177,7 +177,7 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
             handled = await join_manager.handle_private_start(bot, message.from_user.id)
             if handled:
                 return
-        await message.answer("🛡 Police Bot на связи.")
+        await message.answer("🛡 Викинг-вахтёр на связи.")
 
     @dp.message(Command("анекдот"))
     async def joke_handler(message: Message) -> None:
@@ -469,7 +469,7 @@ async def main() -> None:
     today_tops_task = asyncio.create_task(today_tops.today_tops_worker(bot))
     attack_alert_task = asyncio.create_task(attack_alerts.attack_alert_worker(bot))
 
-    logger.info("Police Bot started as @%s", BOT_USERNAME)
+    logger.info("Викинг-вахтёр started as @%s", BOT_USERNAME)
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:

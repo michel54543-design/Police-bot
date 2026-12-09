@@ -186,7 +186,7 @@ def police_text() -> str:
     days, hours = service_duration()
     duration = f"{days} сут. {hours} ч."
     return (
-        "👮 Police Bot Ultimate\n\n"
+        "⚔️ Викинг-вахтёр\n\n"
         "🟢 Статус: На посту\n\n"
         f"📅 Статистика за сегодня ({data['date']})\n\n"
         f"⏳ На службе: {duration}\n\n"
