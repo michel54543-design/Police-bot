@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 
 from dialog_database import COMMANDS_TEXT, INTENT_PHRASES, RESPONSES
 from fun_responses import HUMOR_RESPONSES, LONG_DIALOG_JOKES, rare_easter_egg
+from reply_selector import choose as choose_nonrepeating
 
 MEMORY_SECONDS = 15 * 60
 MAX_MESSAGES = 8
@@ -79,6 +80,11 @@ def should_respond(user_id: int, text: str, addressed: bool = False) -> bool:
 def _choose(user_id: int, category: str, options: list[str] | tuple[str, ...]) -> str | None:
     if not options:
         return None
+    # Для юмора ведём отдельную историю из 200 вариантов: реплики не повторяются,
+    # пока пользователь не услышит весь набор. Для остальных категорий избегаем
+    # хотя бы немедленного повтора.
+    if category in {"humor", "long_joke"}:
+        return choose_nonrepeating(f"conversation:{user_id}:{category}", list(options))
     previous = last_reply.get((user_id, category))
     available = [item for item in options if item != previous] or list(options)
     result = random.choice(available)

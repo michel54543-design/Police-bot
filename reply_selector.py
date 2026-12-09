@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from typing import Any
 
 
-RECENT_LIMIT = 50
+RECENT_LIMIT = 200
 HISTORY_TTL_SECONDS = 24 * 60 * 60
 MAX_HISTORY_KEYS = 5000
 recent_indices: dict[str, deque[int]] = defaultdict(lambda: deque(maxlen=RECENT_LIMIT))
