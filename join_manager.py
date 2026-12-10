@@ -31,8 +31,8 @@ BASE_DIR = Path(__file__).resolve().parent
 QUESTIONS_PATH = BASE_DIR / "captcha_questions.json"
 STATE_PATH = BASE_DIR / "join_state.json"
 RAID_STATE_PATH = BASE_DIR / "raid_state.json"
-CAPTCHA_TIMEOUT_SECONDS = 120
-HIDDEN_CAPTCHA_TIMEOUT_SECONDS = 5 * 60
+CAPTCHA_TIMEOUT_SECONDS = 45
+HIDDEN_CAPTCHA_TIMEOUT_SECONDS = 45
 GROUP_NOTICE_SECONDS = 15
 RAID_WINDOW_SECONDS = 10
 RAID_THRESHOLD = 16
@@ -353,6 +353,7 @@ def state_rows() -> list[dict[str, Any]]:
                 "message_id": int(data.get("message_id", 0)),
                 "message_chat_id": int(data.get("message_chat_id", 0)),
                 "correct": int(data["correct"]),
+                "wrong_attempts": int(data.get("wrong_attempts", 0)),
                 "deadline": float(data["deadline"]),
                 "delivery": str(data.get("delivery", "private")),
             }
@@ -588,6 +589,7 @@ async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
             "message_id": 0,
             "message_chat_id": 0,
             "correct": correct,
+            "wrong_attempts": 0,
             "deadline": time.time() + HIDDEN_CAPTCHA_TIMEOUT_SECONDS,
             "delivery": "waiting_private",
         }
@@ -600,7 +602,8 @@ async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
         "message_id": captcha_message.message_id,
         "message_chat_id": user_id,
         "correct": correct,
-        "deadline": time.time() + HIDDEN_CAPTCHA_TIMEOUT_SECONDS,
+        "wrong_attempts": 0,
+        "deadline": time.time() + CAPTCHA_TIMEOUT_SECONDS,
         "delivery": "private",
     }
     save_state()
@@ -622,8 +625,11 @@ async def send_pending_private_captcha(bot: Bot, chat_id: int, user_id: int) -> 
     data["message_id"] = captcha_message.message_id
     data["message_chat_id"] = user_id
     data["correct"] = correct
+    data["wrong_attempts"] = 0
+    data["deadline"] = time.time() + CAPTCHA_TIMEOUT_SECONDS
     data["delivery"] = "private"
     save_state()
+    start_timeout(bot, chat_id, user_id)
     logging.info("CAPTCHA SENT AFTER START chat_id=%s user_id=%s message_id=%s", chat_id, user_id, captcha_message.message_id)
     await refresh_shared_notice(bot, chat_id)
     return True
@@ -805,8 +811,14 @@ async def handle_callback(bot: Bot, callback: CallbackQuery) -> None:
         await callback.answer("Ошибка проверки.", show_alert=True)
         return
     if selected != int(data["correct"]):
-        await callback.answer("❌ Неверно. Попробуйте ещё раз.", show_alert=True)
-        await kick_user(bot, chat_id, user_id, "wrong_answer")
+        attempts = int(data.get("wrong_attempts", 0)) + 1
+        data["wrong_attempts"] = attempts
+        save_state()
+        if attempts >= 2:
+            await callback.answer("❌ Две ошибки. Вы удалены из группы.", show_alert=True)
+            await kick_user(bot, chat_id, user_id, "wrong_answer")
+        else:
+            await callback.answer("❌ Неверно. Осталась одна попытка.", show_alert=True)
         return
     await callback.answer("✅ Верно!")
     await pass_user(bot, chat_id, user_id)
@@ -858,6 +870,7 @@ async def restore_pending(bot: Bot) -> None:
             "message_id": message_id,
             "message_chat_id": message_chat_id,
             "correct": correct,
+            "wrong_attempts": int(row.get("wrong_attempts", 0)),
             "deadline": deadline,
             "delivery": delivery,
         }

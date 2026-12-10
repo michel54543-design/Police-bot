@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import threading
+import time
 from contextlib import suppress
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -67,6 +68,33 @@ GAME_LINKS_NOTICE = (
     "https://wekings-statistics.onrender.com"
 )
 TOP_COMMAND_COOLDOWN_SECONDS = 60 * 60
+AD_OFFENSES_PATH = BASE_DIR / "ad_offenses.json"
+AD_OFFENSE_WINDOW_SECONDS = 24 * 60 * 60
+AD_OFFENSE_LIMIT = 2
+
+
+def register_ad_offense(chat_id: int, user_id: int) -> int:
+    """Сохраняет нарушения рекламы между перезапусками бота."""
+    now = time.time()
+    try:
+        data = json.loads(AD_OFFENSES_PATH.read_text(encoding="utf-8")) if AD_OFFENSES_PATH.exists() else {}
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        logger.exception("AD OFFENSES LOAD ERROR")
+        data = {}
+    key = f"{chat_id}:{user_id}"
+    stamps = data.get(key, [])
+    if not isinstance(stamps, list):
+        stamps = []
+    recent = [float(stamp) for stamp in stamps if now - float(stamp) <= AD_OFFENSE_WINDOW_SECONDS]
+    recent.append(now)
+    data[key] = recent
+    try:
+        AD_OFFENSES_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        logger.exception("AD OFFENSES SAVE ERROR")
+    return len(recent)
 _top_command_last_used: dict[int, float] = {}
 _top_command_lock = asyncio.Lock()
 
@@ -74,10 +102,14 @@ AD_PHRASES = (
     "заработок без вложений", "доход в день", "работа на дому", "работа из дома",
     "пишите менеджеру", "ставки на спорт", "казино", "инвестиции с гарантией",
     "крипто доход", "легкие деньги", "лёгкие деньги", "вакансия удаленно", "вакансия удалённо",
+    "вакансия в телеграм", "вакансия в telegram", "менеджер чата", "оплата в звездах",
+    "оплата в звёздах", "пиши в личку", "пиши мне", "набор сотрудников", "ищу сотрудников",
+    "удаленная работа", "удалённая работа", "ежедневная оплата", "без опыта", "быстрый заработок",
+    "пассивный доход", "приглашаю в команду", "напиши менеджеру", "работа онлайн",
 )
 AD_DOMAINS = (
     "t.me/", "telegram.me/", "wa.me/", "instagram.com/", "facebook.com/",
-    "vk.com/", "discord.gg/", "bit.ly/", "tinyurl.com/",
+    "vk.com/", "discord.gg/", "bit.ly/", "tinyurl.com/", "t.me/+", "t.me/joinchat/",
 )
 
 
@@ -97,9 +129,10 @@ def looks_like_ad(message: Message, *, allow_plain_links: bool) -> bool:
     text = (message.text or message.caption or "").lower()
     has_clickable_link, has_text_link = _entity_has_link(message)
 
-    if (has_clickable_link or has_text_link) and not allow_plain_links:
+    # Любые ссылки на рекламные/внешние площадки из списка проверяются и после капчи.
+    if any(domain in text for domain in AD_DOMAINS):
         return True
-    if any(domain in text for domain in AD_DOMAINS) and not allow_plain_links:
+    if (has_clickable_link or has_text_link) and not allow_plain_links:
         return True
     # Рекламные формулировки блокируются даже у участников, прошедших капчу.
     if any(phrase in text for phrase in AD_PHRASES):
@@ -386,17 +419,34 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
         stats.register_chat(message.chat.id)
         pending_captcha = join_manager.is_pending(message.chat.id, message.from_user.id)
 
-        if looks_like_ad(message, allow_plain_links=not pending_captcha):
-            if not await is_admin(bot, message.chat.id, message.from_user.id):
+        if not await is_admin(bot, message.chat.id, message.from_user.id):
+            detected_ad = looks_like_ad(message, allow_plain_links=True)
+            if not detected_ad and message.photo:
+                detected_ad = await image_job_ad_filter.image_contains_job_ad(bot, message)
+            if detected_ad:
                 await safe_delete_message(bot, message.chat.id, message.message_id)
                 stats.increment("ads_removed", chat_id=message.chat.id)
-                logger.warning("AD REMOVED chat_id=%s user_id=%s", message.chat.id, message.from_user.id)
-                return
-
-        if message.photo and await image_job_ad_filter.image_contains_job_ad(bot, message):
-            if not await is_admin(bot, message.chat.id, message.from_user.id):
-                await safe_delete_message(bot, message.chat.id, message.message_id)
-                stats.increment("ads_removed", chat_id=message.chat.id)
+                violations = register_ad_offense(message.chat.id, message.from_user.id)
+                logger.warning(
+                    "AD REMOVED chat_id=%s user_id=%s violations_24h=%s",
+                    message.chat.id, message.from_user.id, violations
+                )
+                if violations >= AD_OFFENSE_LIMIT:
+                    try:
+                        await bot.ban_chat_member(message.chat.id, message.from_user.id)
+                        await bot.send_message(
+                            message.chat.id,
+                            f"🚫 Пользователь {message.from_user.mention_html()} заблокирован за повторную рекламу.",
+                            parse_mode="HTML",
+                        )
+                        logger.warning("AD USER BANNED chat_id=%s user_id=%s", message.chat.id, message.from_user.id)
+                    except Exception:
+                        logger.exception("AD BAN ERROR chat_id=%s user_id=%s", message.chat.id, message.from_user.id)
+                else:
+                    try:
+                        await bot.send_message(message.chat.id, "⚠️ Реклама запрещена. Повторное нарушение приведёт к блокировке.")
+                    except Exception:
+                        logger.exception("AD WARNING SEND ERROR chat_id=%s", message.chat.id)
                 return
 
         addressed = is_bot_addressed(message)
