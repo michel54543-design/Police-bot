@@ -5,6 +5,7 @@ import asyncio
 import html as html_lib
 import json
 import logging
+import math
 import random
 import re
 from datetime import datetime, timedelta, timezone
@@ -119,21 +120,29 @@ async def _open_guest_monk(session):
     return html
 
 def _event_from_text(text, label, now_local):
-    # Монах может показать либо обратный отсчёт «через H:MM[:SS]», либо время «в HH:MM».
-    relative=re.search(rf"{label}.{{0,100}}?через\s*(\d{{1,2}})[:.]([0-5]\d)(?:[:.]([0-5]\d))?", text, re.I)
-    if relative:
-        hours, minutes=int(relative.group(1)), int(relative.group(2))
-        seconds=int(relative.group(3) or 0)
-        return (now_local + timedelta(hours=hours, minutes=minutes, seconds=seconds)).astimezone(timezone.utc)
-    m=re.search(rf"{label}.{{0,140}}?(?:в\s*)?(\d{{1,2}})[:.]([0-5]\d)", text, re.I)
-    if not m:
-        m=re.search(rf"(\d{{1,2}})[:.]([0-5]\d).{{0,140}}?{label}", text, re.I)
-    if not m: return None
-    h, minute=int(m.group(1)), int(m.group(2))
-    if h > 23: return None
-    d=now_local.replace(hour=h, minute=minute, second=0, microsecond=0)
-    if d < now_local - timedelta(minutes=2): d += timedelta(days=1)
-    return d.astimezone(timezone.utc)
+    # Не брать чужой таймер, время обновления или произвольные цифры со страницы.
+    match = re.search(rf"\b{label}\b", text, re.I)
+    if not match:
+        return None
+    tail = text[match.end():][:120]
+    tail = re.split(r"Дракон|Морск(?:ой|ого)\s+Зме[йя]|[;!\n]|обнов|завтра|уш[её]л|заверш|побежд", tail, 1, flags=re.I)[0]
+    timer = re.match(
+        r"\s*[:—–-]?\s*(?:(?:напад[её]т|появится|атакует|прид[её]т|прибудет)\s+)?"
+        r"(через|в)\s*(\d{1,2})[:.]([0-5]\d)(?:[:.]([0-5]\d))?(?!\d)", tail, re.I)
+    if not timer:
+        return None
+    kind, h, m, sec = timer.groups()
+    h, m, sec = int(h), int(m), int(sec or 0)
+    if h > 23:
+        return None
+    if kind.lower() == "через":
+        at = now_local + timedelta(hours=h, minutes=m, seconds=sec)
+    else:
+        at = now_local.replace(hour=h, minute=m, second=sec, microsecond=0)
+    if at <= now_local or at.date() != now_local.date():
+        return None
+    return at.astimezone(timezone.utc)
+
 
 async def _fetch_from_monk():
     headers={"User-Agent":"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36", "Accept-Language":"ru-RU,ru;q=0.9"}
@@ -143,30 +152,43 @@ async def _fetch_from_monk():
     text=_plain(html); now=datetime.now(LOCAL_TZ)
     dragon=_event_from_text(text, r"Дракон", now)
     serpent=_event_from_text(text, r"Морск(?:ой|ого)\s+Зме[йя]", now)
-    if not dragon or not serpent:
+    if not dragon and not serpent:
         raise RuntimeError("Монах не показал будущее время Дракона и Морского Змея")
-    return {"date":now.date().isoformat(), "fetched_at":now.isoformat(), "dragon_at":dragon.isoformat(), "serpent_at":serpent.isoformat()}
+    return {"date":now.date().isoformat(), "fetched_at":now.isoformat(), "dragon_at":dragon.isoformat() if dragon else None, "serpent_at":serpent.isoformat() if serpent else None}
 
 async def _refresh_schedule():
-    data=await _fetch_from_monk(); _save_json(SCHEDULE_FILE, data)
+    data = await _fetch_from_monk()
+    previous = _today_schedule()
+    for key in ("dragon_at", "serpent_at"):
+        if not data.get(key):
+            data[key] = previous.get(key)
+    _save_json(SCHEDULE_FILE, data)
     logger.info("MONK SCHEDULE SAVED dragon=%s serpent=%s", data["dragon_at"], data["serpent_at"]); return data
 
 def _today_schedule():
     data=_load_json(SCHEDULE_FILE, {})
-    return data if data.get("date") == datetime.now(LOCAL_TZ).date().isoformat() else {}
+    today = datetime.now(LOCAL_TZ).date()
+    if data.get("date") != today.isoformat():
+        return {}
+    for key in ("dragon_at", "serpent_at"):
+        at = _parse_time(data.get(key))
+        if not at or at.astimezone(LOCAL_TZ).date() != today:
+            data[key] = None
+    return data if data["dragon_at"] or data["serpent_at"] else {}
+
 
 async def schedule_status_text():
-    data=_today_schedule()
-    if not data:
-        return "⚠️ Расписание на сегодня ещё не получено у Монаха. Автопроверка: 00:02, 00:07, 00:12 и 00:22."
-    now=datetime.now(timezone.utc); lines=["✅ Уведомления о нападениях включены. Данные получены напрямую у Монаха WEKINGS."]
+    data = _today_schedule()
+    now = datetime.now(timezone.utc)
+    lines = ["Расписание нападений на сегодня"]
     for name, value in (("🔴🐉 Дракон", data.get("dragon_at")), ("🟢🐍 Морской Змей", data.get("serpent_at"))):
         at=_parse_time(value)
-        if not at: lines.append(f"{name}: нет времени"); continue
-        mins=int((at-now).total_seconds()//60)
-        if mins < 0: lines.append(f"{name}: событие уже началось")
-        else:
-            h,m=divmod(mins,60); lines.append(f"{name}: через {h} ч. {m} мин." if h else f"{name}: через {m} мин.")
+        if not at or at <= now:
+            lines.append(f"{name}: время следующей атаки пока неизвестно")
+            continue
+        mins = math.ceil((at - now).total_seconds() / 60)
+        h, m = divmod(mins, 60)
+        lines.append(f"{name}: через {h} ч. {m} мин." if h else f"{name}: через {m} мин.")
     return "\n".join(lines)
 
 async def attack_alert_worker(bot: Bot):
@@ -174,8 +196,8 @@ async def attack_alert_worker(bot: Bot):
     while True:
         try:
             local_now=datetime.now(LOCAL_TZ); today=local_now.date().isoformat(); data=_today_schedule()
-            # Ровно одна успешная загрузка в день. Если не получилось — страховочные попытки.
-            if not data:
+            # Повторить запрос в резервные окна, если получен только один таймер.
+            if not data.get("dragon_at") or not data.get("serpent_at"):
                 for h,m in FETCH_TIMES:
                     key=f"{today}|{h:02d}:{m:02d}"
                     target=local_now.replace(hour=h, minute=m, second=0, microsecond=0)
