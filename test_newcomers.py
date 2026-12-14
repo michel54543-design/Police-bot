@@ -117,3 +117,13 @@ class AddressTests(unittest.TestCase):
         self.assertTrue(main.is_bot_addressed(msg))
         for name in ("вахтер", "вахтёр"):
             self.assertEqual(main.conversation.detect_category(name, addressed=True), "call")
+
+
+class GameLinksTests(unittest.TestCase):
+    def test_notice_matches_welcome_links(self):
+        def links(text):
+            return [line for line in text.splitlines() if line.startswith(("https://", "http://"))]
+
+        notice = links(main.GAME_LINKS_NOTICE)
+        self.assertEqual(len(set(notice)), 8)
+        self.assertEqual(notice, links(joins.WELCOME_TEXT))
