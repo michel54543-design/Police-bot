@@ -22,6 +22,7 @@ import attack_alerts
 import challenges
 import conversation
 import image_job_ad_filter
+import access_control
 import join_manager
 import newcomer_guard
 import jokes
@@ -45,7 +46,7 @@ if not TOKEN:
     raise RuntimeError("BOT_TOKEN is not set")
 
 BASE_DIR = Path(__file__).resolve().parent
-OWNER_USERNAME = "michel54543"
+OWNER_USERNAME = access_control.OWNER
 YURA_USERNAME = "darkboogimen"
 
 with (BASE_DIR / "owner_replies.json").open("r", encoding="utf-8") as f:
@@ -211,6 +212,10 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
                 or not user or user.is_bot or message.sender_chat):
             return await handler(message, data)
         chat_id = message.chat.id
+        if user.username:
+            if len(access_control.known) >= 10000:
+                access_control.known.pop(next(iter(access_control.known)))
+            access_control.known[chat_id, user.username.lower()] = user.id
         if moderation.direct_bot_insult(message, BOT_ID, BOT_USERNAME):
             if not await is_admin(bot, chat_id, user.id):
                 await moderation.mute_for_bot_insult(bot, message)
@@ -242,6 +247,14 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
     async def checked_edit(message: Message) -> None:
         # Правки проходят через guard без повторного запуска команд.
         return
+
+    @dp.message(Command(*access_control.COMMANDS))
+    async def manage_access(message: Message, command) -> None:
+        await access_control.command(bot, message, command, stats.chat_ids())
+
+    @dp.callback_query(F.data.startswith("access:"))
+    async def decide_access(callback: CallbackQuery) -> None:
+        await access_control.decide(bot, callback)
 
     @dp.message(CommandStart())
     async def start_handler(message: Message) -> None:

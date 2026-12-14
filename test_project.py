@@ -6,6 +6,8 @@ import sys
 import time
 import types
 import unittest
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -358,6 +360,10 @@ class LogicTests(unittest.TestCase):
 
 
 class JoinManagerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.access_db = root / "test.sqlite3"
+
     def install_aiogram_stubs(self):
         aiogram_stub = types.ModuleType("aiogram")
         aiogram_stub.Bot = object
@@ -388,6 +394,7 @@ class JoinManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_mass_join_50_users_are_muted_and_get_private_captcha(self):
         self.install_aiogram_stubs()
         join_manager = importlib.reload(importlib.import_module("join_manager"))
+        self.enterContext(patch.object(join_manager.access_control, "DB", self.access_db))
         join_manager.STATE_PATH = ROOT / "test_join_state.json"
         join_manager.pending.clear()
         join_manager.processing_users.clear()
@@ -453,6 +460,7 @@ class JoinManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_closed_private_chat_creates_only_one_group_notice(self):
         self.install_aiogram_stubs()
         join_manager = importlib.reload(importlib.import_module("join_manager"))
+        self.enterContext(patch.object(join_manager.access_control, "DB", self.access_db))
         join_manager.STATE_PATH = ROOT / "test_join_state.json"
         join_manager.pending.clear()
         join_manager.processing_users.clear()
@@ -524,6 +532,7 @@ class JoinManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_start_sends_waiting_captcha_without_group_noise(self):
         self.install_aiogram_stubs()
         join_manager = importlib.reload(importlib.import_module("join_manager"))
+        self.enterContext(patch.object(join_manager.access_control, "DB", self.access_db))
         join_manager.STATE_PATH = ROOT / "test_join_state.json"
         join_manager.pending.clear()
         join_manager.processing_users.clear()

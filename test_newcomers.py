@@ -23,6 +23,7 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(guard, "expires", {}))
         self.enterContext(patch.object(joins, "STATE_PATH", root / "pending.json"))
         self.enterContext(patch.object(joins.stats, "increment"))
+        self.enterContext(patch.object(joins.access_control, "notify"))
         self.bot = AsyncMock()
         self.bot.send_message.return_value = Obj(message_id=12)
         self.bot.get_chat_member.return_value = Obj(status="member")

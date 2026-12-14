@@ -4,6 +4,7 @@ import logging
 import random
 import secrets
 import newcomer_guard
+import access_control
 import time
 from pathlib import Path
 from typing import Any
@@ -550,15 +551,18 @@ async def unrestrict_user(bot: Bot, chat_id: int, user_id: int) -> None:
     )
 
 
-async def kick_user(bot: Bot, chat_id: int, user_id: int, reason: str) -> None:
+async def kick_user(bot: Bot, chat_id: int, user_id: int, reason: str) -> int:
     global raid_removed
+    expiry = 0
     data = pending.get((chat_id, user_id))
     if data is not None and int(data.get("message_id", 0)):
         message_chat_id = int(data.get("message_chat_id", 0)) or chat_id
         await safe_delete_message(bot, message_chat_id, int(data["message_id"]))
     try:
         if reason == "wrong_answer":
-            await bot.ban_chat_member(chat_id, user_id, until_date=int(time.time()) + 86400)
+            end = int(time.time()) + 86400
+            await bot.ban_chat_member(chat_id, user_id, until_date=end)
+            expiry = end
         else:
             await bot.ban_chat_member(chat_id, user_id)
             await bot.unban_chat_member(chat_id, user_id)
@@ -571,6 +575,7 @@ async def kick_user(bot: Bot, chat_id: int, user_id: int, reason: str) -> None:
     except Exception as error:
         logging.exception("KICK ERROR chat_id=%s user_id=%s reason=%s: %r", chat_id, user_id, reason, error)
     clear_user(chat_id, user_id)
+    return expiry
 
 
 async def timeout_worker(bot: Bot, chat_id: int, user_id: int) -> None:
@@ -694,6 +699,17 @@ async def process_queued_user(bot: Bot, chat_id: int, user: User) -> None:
         except Exception as error:
             logging.warning("ADMIN STATUS CHECK FAILED chat_id=%s user_id=%s: %r", chat_id, user.id, error)
         try:
+            access_control.remember(chat_id, user)
+            permission = access_control.consume(chat_id, user.id)
+        except Exception:
+            logging.exception("Access lookup failed, using captcha")
+            permission = None
+        if permission:
+            if permission == "allow":
+                newcomer_guard.record(chat_id, user.id)
+                await bot.send_message(chat_id, WELCOME_TEXT)
+            return
+        try:
             await restrict_user(bot, chat_id, user.id)
         except Exception as error:
             logging.exception("RESTRICT ERROR chat_id=%s user_id=%s: %r", chat_id, user.id, error)
@@ -812,6 +828,7 @@ async def handle_chat_member_update(bot: Bot, event: ChatMemberUpdated) -> None:
         new_present,
     )
     if user_just_left(event):
+        access_control.recent.pop((event.chat.id, user.id), None)
         clear_user(event.chat.id, user.id)
         return
     if user_just_joined(event):
@@ -841,8 +858,14 @@ async def handle_callback(bot: Bot, callback: CallbackQuery) -> None:
     try:
         if token and choices.index(callback.data) != data["correct"]:
             cancel_timer(chat_id, user_id)
-            await kick_user(bot, chat_id, user_id, "wrong_answer")
-            await callback.answer("❌ Неверно. Вход закрыт на 24 часа.", show_alert=True)
+            expiry = await kick_user(bot, chat_id, user_id, "wrong_answer")
+            if expiry:
+                try:
+                    await callback.answer("❌ Неверно. Вход закрыт на 24 часа.", show_alert=True)
+                finally:
+                    await access_control.notify(bot, chat_id, callback.from_user, expiry)
+            else:
+                await callback.answer("Ошибка проверки. Обратитесь к администратору.", show_alert=True)
             return
         if challenge.get("step") == 2:
             cancel_timer(chat_id, user_id)
