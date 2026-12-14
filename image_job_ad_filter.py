@@ -72,29 +72,30 @@ def _recognize(raw: bytes) -> str:
     return "\n".join(chunks)
 
 
-async def image_contains_job_ad(bot: Any, message: Any) -> bool:
+async def image_text(bot: Any, message: Any) -> str:
     """Скачивает крупнейшую фотографию, запускает OCR и проверяет нужные фразы."""
-    if not message.photo:
-        return False
+    if message.photo:
+        image = message.photo[-1]
+    elif (message.document and message.document.mime_type in {"image/png", "image/jpeg", "image/webp"}
+          and 0 < (message.document.file_size or 0) <= 8_000_000):
+        image = message.document
+    else:
+        return ""
 
     try:
         buffer = io.BytesIO()
-        await bot.download(message.photo[-1], destination=buffer)
+        await bot.download(image, destination=buffer)
         raw = buffer.getvalue()
         if not raw:
-            return False
+            return ""
 
         text = await asyncio.to_thread(_recognize, raw)
-        matched = looks_like_job_ad_text(text)
-        logger.info(
-            "IMAGE_JOB_AD chat_id=%s user_id=%s matched=%s ocr=%r",
-            getattr(getattr(message, "chat", None), "id", None),
-            getattr(getattr(message, "from_user", None), "id", None),
-            matched,
-            " ".join(text.split())[:500],
-        )
-        return matched
+        return text
     except Exception as error:
         # Ошибка OCR не должна останавливать весь бот.
         logger.exception("Не удалось проверить изображение через OCR: %r", error)
-        return False
+        return ""
+
+
+async def image_contains_job_ad(bot: Any, message: Any) -> bool:
+    return looks_like_job_ad_text(await image_text(bot, message))

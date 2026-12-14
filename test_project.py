@@ -45,10 +45,10 @@ class ProjectDataTests(unittest.TestCase):
     def test_captcha_static_rules(self):
         source = (ROOT / "join_manager.py").read_text(encoding="utf-8")
         captcha_source = (ROOT / "captcha.py").read_text(encoding="utf-8")
-        self.assertIn("CAPTCHA_TIMEOUT_SECONDS = 120", source)
-        self.assertIn("HIDDEN_CAPTCHA_TIMEOUT_SECONDS = 5 * 60", source)
+        self.assertIn("CAPTCHA_TIMEOUT_SECONDS = 40", source)
+        self.assertIn("HIDDEN_CAPTCHA_TIMEOUT_SECONDS = 45", source)
         self.assertIn("GROUP_NOTICE_SECONDS = 15", source)
-        self.assertIn("chunk_buttons(buttons, 1)", source)
+        self.assertIn("chunk_buttons(buttons, 2)", source)
         self.assertIn("asyncio.create_task(timeout_worker", source)
         forbidden_state = "passed" + "_users"
         self.assertNotIn(forbidden_state, captcha_source + source)

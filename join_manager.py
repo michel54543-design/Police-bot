@@ -2,6 +2,8 @@ import asyncio
 import json
 import logging
 import random
+import secrets
+import newcomer_guard
 import time
 from pathlib import Path
 from typing import Any
@@ -31,7 +33,7 @@ BASE_DIR = Path(__file__).resolve().parent
 QUESTIONS_PATH = BASE_DIR / "captcha_questions.json"
 STATE_PATH = BASE_DIR / "join_state.json"
 RAID_STATE_PATH = BASE_DIR / "raid_state.json"
-CAPTCHA_TIMEOUT_SECONDS = 45
+CAPTCHA_TIMEOUT_SECONDS = 40
 HIDDEN_CAPTCHA_TIMEOUT_SECONDS = 45
 GROUP_NOTICE_SECONDS = 15
 RAID_WINDOW_SECONDS = 10
@@ -321,25 +323,37 @@ def full_unmute_permissions() -> ChatPermissions:
     )
 
 
-def make_question() -> tuple[dict[str, Any], InlineKeyboardMarkup, int]:
-    question = random.choice(QUESTIONS)
-    answers = list(enumerate(question["answers"]))
-    random.shuffle(answers)
-    correct = next(index for index, (old_index, _) in enumerate(answers) if old_index == question["correct"])
+def make_question(step: int = 1, previous: str = ""):
+    if step == 1:
+        pool = [q for q in QUESTIONS if all(str(x).isdecimal() for x in q["answers"])]
+        source = secrets.choice(pool)
+        prompt = source["question"]
+        value = int(source["answers"][source["correct"]])
+    else:
+        left, right = 13 + secrets.randbelow(15), 2 + secrets.randbelow(10)
+        prompt = f"Сколько будет {left} + {right}?"
+        if prompt == previous:
+            left += 1
+            prompt = f"Сколько будет {left} + {right}?"
+        value = left + right
+    start = max(0, value - secrets.randbelow(6))
+    answers = list(range(start, start + 6))
+    random.SystemRandom().shuffle(answers)
+    token = secrets.token_hex(8)
     buttons = [
-        InlineKeyboardButton(text=str(answer), callback_data=f"captcha:{index}")
-        for index, (_, answer) in enumerate(answers)
+        InlineKeyboardButton(text=str(answer), callback_data=f"captcha:{token}:{index}")
+        for index, answer in enumerate(answers)
     ]
-    return question, InlineKeyboardMarkup(inline_keyboard=chunk_buttons(buttons, 1)), correct
+    question = {"prompt": prompt, "token": token, "step": step}
+    return question, InlineKeyboardMarkup(inline_keyboard=chunk_buttons(buttons, 2)), answers.index(value)
 
 
 def captcha_text(question: dict[str, Any]) -> str:
     return (
         "🛡 Police | Проверка нового участника\n\n"
-        "Для защиты группы ответьте на вопрос.\n\n"
-        "🟨 ВОПРОС\n\n"
-        f"{question['question']}\n\n"
-        "Выберите правильный ответ."
+        f"Вопрос {question['step']} из 2. На оба вопроса — 40 секунд.\n"
+        "При ошибке вход будет закрыт на 24 часа.\n\n"
+        f"{question['prompt']}\n\nВыберите правильный ответ."
     )
 
 
@@ -353,7 +367,7 @@ def state_rows() -> list[dict[str, Any]]:
                 "message_id": int(data.get("message_id", 0)),
                 "message_chat_id": int(data.get("message_chat_id", 0)),
                 "correct": int(data["correct"]),
-                "wrong_attempts": int(data.get("wrong_attempts", 0)),
+                "challenge": data.get("challenge"),
                 "deadline": float(data["deadline"]),
                 "delivery": str(data.get("delivery", "private")),
             }
@@ -543,8 +557,11 @@ async def kick_user(bot: Bot, chat_id: int, user_id: int, reason: str) -> None:
         message_chat_id = int(data.get("message_chat_id", 0)) or chat_id
         await safe_delete_message(bot, message_chat_id, int(data["message_id"]))
     try:
-        await bot.ban_chat_member(chat_id, user_id)
-        await bot.unban_chat_member(chat_id, user_id)
+        if reason == "wrong_answer":
+            await bot.ban_chat_member(chat_id, user_id, until_date=int(time.time()) + 86400)
+        else:
+            await bot.ban_chat_member(chat_id, user_id)
+            await bot.unban_chat_member(chat_id, user_id)
         logging.info("KICKED chat_id=%s user_id=%s reason=%s", chat_id, user_id, reason)
         if raid_mode:
             raid_removed += 1
@@ -589,7 +606,7 @@ async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
             "message_id": 0,
             "message_chat_id": 0,
             "correct": correct,
-            "wrong_attempts": 0,
+            "challenge": question,
             "deadline": time.time() + HIDDEN_CAPTCHA_TIMEOUT_SECONDS,
             "delivery": "waiting_private",
         }
@@ -602,7 +619,7 @@ async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
         "message_id": captcha_message.message_id,
         "message_chat_id": user_id,
         "correct": correct,
-        "wrong_attempts": 0,
+        "challenge": question,
         "deadline": time.time() + CAPTCHA_TIMEOUT_SECONDS,
         "delivery": "private",
     }
@@ -616,16 +633,24 @@ async def send_pending_private_captcha(bot: Bot, chat_id: int, user_id: int) -> 
     data = pending.get((chat_id, user_id))
     if not data:
         return False
+    if data["delivery"] != "waiting_private" or data.get("sending"):
+        return True
+    data["sending"] = True
     question, keyboard, correct = make_question()
     try:
         captcha_message = await bot.send_message(user_id, captcha_text(question), reply_markup=keyboard)
     except Exception as error:
         logging.exception("CAPTCHA PRIVATE RETRY ERROR chat_id=%s user_id=%s: %r", chat_id, user_id, error)
         return False
+    finally:
+        data.pop("sending", None)
+    if pending.get((chat_id, user_id)) is not data or time.time() >= data["deadline"]:
+        await safe_delete_message(bot, user_id, captcha_message.message_id)
+        return False
     data["message_id"] = captcha_message.message_id
     data["message_chat_id"] = user_id
     data["correct"] = correct
-    data["wrong_attempts"] = 0
+    data["challenge"] = question
     data["deadline"] = time.time() + CAPTCHA_TIMEOUT_SECONDS
     data["delivery"] = "private"
     save_state()
@@ -797,31 +822,40 @@ async def handle_callback(bot: Bot, callback: CallbackQuery) -> None:
     if not callback.message or not callback.from_user or not callback.data:
         return
     user_id = callback.from_user.id
-    matches = [(chat_id, data) for (chat_id, pending_user_id), data in pending.items() if pending_user_id == user_id]
-    if not matches:
-        await callback.answer("Проверка уже завершена.", show_alert=True)
+    for (chat_id, uid), data in pending.items():
+        if (uid == user_id == callback.message.chat.id
+                and data["message_id"] == callback.message.message_id
+                and data["delivery"] == "private"):
+            break
+    else:
+        await callback.answer("Проверка уже завершена.")
         return
-    chat_id, data = matches[0]
-    if not data:
-        await callback.answer("Проверка уже завершена.", show_alert=True)
+    challenge = data.get("challenge") or {}
+    # Старые кнопки до обновления не могут завершить проверку.
+    token = challenge.get("token")
+    choices = [f"captcha:{token}:{i}" for i in range(6)]
+    if data.get("busy") or time.time() >= data["deadline"] or (token and callback.data not in choices):
+        await callback.answer("Используйте актуальный вопрос.")
         return
+    data["busy"] = True
     try:
-        selected = int(callback.data.split(":", 1)[1])
-    except (IndexError, ValueError):
-        await callback.answer("Ошибка проверки.", show_alert=True)
-        return
-    if selected != int(data["correct"]):
-        attempts = int(data.get("wrong_attempts", 0)) + 1
-        data["wrong_attempts"] = attempts
-        save_state()
-        if attempts >= 2:
-            await callback.answer("❌ Две ошибки. Вы удалены из группы.", show_alert=True)
+        if token and choices.index(callback.data) != data["correct"]:
+            cancel_timer(chat_id, user_id)
             await kick_user(bot, chat_id, user_id, "wrong_answer")
+            await callback.answer("❌ Неверно. Вход закрыт на 24 часа.", show_alert=True)
+            return
+        if challenge.get("step") == 2:
+            cancel_timer(chat_id, user_id)
+            await pass_user(bot, chat_id, user_id)
         else:
-            await callback.answer("❌ Неверно. Осталась одна попытка.", show_alert=True)
-        return
-    await callback.answer("✅ Верно!")
-    await pass_user(bot, chat_id, user_id)
+            question, keyboard, correct = make_question(2 if token else 1, challenge.get("prompt", ""))
+            await bot.edit_message_text(captcha_text(question), chat_id=user_id,
+                                        message_id=data["message_id"], reply_markup=keyboard)
+            data.update(challenge=question, correct=correct)
+            save_state()
+        await callback.answer()
+    finally:
+        data.pop("busy", None)
 
 
 async def pass_user(bot: Bot, chat_id: int, user_id: int) -> None:
@@ -833,6 +867,7 @@ async def pass_user(bot: Bot, chat_id: int, user_id: int) -> None:
         message_chat_id = int(data.get("message_chat_id", 0)) or chat_id
         await safe_delete_message(bot, message_chat_id, int(data["message_id"]))
     try:
+        newcomer_guard.record(chat_id, user_id)
         await unrestrict_user(bot, chat_id, user_id)
         logging.info("PASSED chat_id=%s user_id=%s", chat_id, user_id)
         stats.increment("captcha_passed", chat_id=chat_id)
@@ -870,7 +905,7 @@ async def restore_pending(bot: Bot) -> None:
             "message_id": message_id,
             "message_chat_id": message_chat_id,
             "correct": correct,
-            "wrong_attempts": int(row.get("wrong_attempts", 0)),
+            "challenge": row.get("challenge"),
             "deadline": deadline,
             "delivery": delivery,
         }

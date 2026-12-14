@@ -23,6 +23,7 @@ import challenges
 import conversation
 import image_job_ad_filter
 import join_manager
+import newcomer_guard
 import jokes
 import luck
 import moderation
@@ -204,6 +205,40 @@ async def send_command_result(message: Message, module, getter_name: str) -> Non
 
 
 def register_handlers(dp: Dispatcher, bot: Bot) -> None:
+    async def guard(handler, message: Message, data):
+        user = message.from_user
+        if (message.chat.type not in {ChatType.GROUP, ChatType.SUPERGROUP}
+                or not user or user.is_bot or message.sender_chat):
+            return await handler(message, data)
+        chat_id = message.chat.id
+        spam = newcomer_guard.vacancy(message.text or message.caption or "")
+        new = newcomer_guard.active(chat_id, user.id)
+        if spam or new:
+            admin = await is_admin(bot, chat_id, user.id)
+            data["checked_admin"] = admin
+            if not admin:
+                blocked = spam or newcomer_guard.restricted(message, BOT_USERNAME)
+                if not blocked and (message.photo or message.document):
+                    ocr = await image_job_ad_filter.image_text(bot, message)
+                    spam = newcomer_guard.vacancy(ocr)
+                    blocked = (spam or image_job_ad_filter.looks_like_job_ad_text(ocr)
+                               or any(phrase in ocr.lower() for phrase in AD_PHRASES))
+                if blocked:
+                    await safe_delete_message(bot, chat_id, message.message_id)
+                    if spam:
+                        await bot.ban_chat_member(chat_id, user.id)
+                    stats.increment("ads_removed", chat_id=chat_id)
+                    return
+        return await handler(message, data)
+
+    dp.message.outer_middleware(guard)
+    dp.edited_message.outer_middleware(guard)
+
+    @dp.edited_message()
+    async def checked_edit(message: Message) -> None:
+        # Правки проходят через guard без повторного запуска команд.
+        return
+
     @dp.message(CommandStart())
     async def start_handler(message: Message) -> None:
         if message.chat.type == ChatType.PRIVATE and message.from_user:
@@ -362,7 +397,7 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
         await message.answer(text, parse_mode="HTML")
 
     @dp.message()
-    async def general_handler(message: Message) -> None:
+    async def general_handler(message: Message, checked_admin: bool | None = None) -> None:
         if not message.from_user:
             return
         if message.chat.type == ChatType.PRIVATE:
@@ -419,9 +454,11 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
         stats.register_chat(message.chat.id)
         pending_captcha = join_manager.is_pending(message.chat.id, message.from_user.id)
 
-        if not await is_admin(bot, message.chat.id, message.from_user.id):
-            detected_ad = looks_like_ad(message, allow_plain_links=True)
-            if not detected_ad and message.photo:
+        if checked_admin is None:
+            checked_admin = await is_admin(bot, message.chat.id, message.from_user.id)
+        if not checked_admin:
+            detected_ad = looks_like_ad(message, allow_plain_links=not pending_captcha)
+            if not detected_ad and message.photo and not newcomer_guard.active(message.chat.id, message.from_user.id):
                 detected_ad = await image_job_ad_filter.image_contains_job_ad(bot, message)
             if detected_ad:
                 await safe_delete_message(bot, message.chat.id, message.message_id)
