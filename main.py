@@ -538,6 +538,10 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
 
 async def main() -> None:
     global BOT_ID, BOT_USERNAME
+    try:
+        await asyncio.to_thread(image_job_ad_filter.check_ocr)
+    except Exception:
+        logger.exception("OCR startup check failed, will retry on incoming photos")
     bot = Bot(TOKEN)
     dp = Dispatcher()
 

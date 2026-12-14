@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import io
+import hashlib
+from pathlib import Path
+from urllib.request import urlopen
 import logging
 import re
 
@@ -48,7 +51,10 @@ def looks_like_job_ad_text(text: str) -> bool:
 def _prepare_variants(raw: bytes) -> list[Any]:
     from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
-    image = Image.open(io.BytesIO(raw)).convert("RGB")
+    image = Image.open(io.BytesIO(raw))
+    if image.width * image.height > 16_000_000:
+        raise ValueError("Image exceeds OCR pixel limit")
+    image = image.convert("RGB")
     max_side = 1800
     if max(image.size) > max_side:
         image.thumbnail((max_side, max_side))
@@ -60,15 +66,61 @@ def _prepare_variants(raw: bytes) -> list[Any]:
     return [image, sharpened, threshold]
 
 
-def _recognize(raw: bytes) -> str:
-    import pytesseract
+_MODEL_HASH = {
+    "rus": "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225",
+    "eng": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+}
+_MODEL_DIR = Path(__file__).resolve().parent / ".tessdata"
+_ocr_lock = asyncio.Lock()
 
-    chunks: list[str] = []
-    for image in _prepare_variants(raw):
-        try:
-            chunks.append(pytesseract.image_to_string(image, lang="rus+eng", config="--psm 6"))
-        finally:
-            image.close()
+
+def _models():
+    _MODEL_DIR.mkdir(exist_ok=True)
+    for lang, checksum in _MODEL_HASH.items():
+        target = _MODEL_DIR / f"{lang}.traineddata"
+        if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() == checksum:
+            continue
+        for base in ("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/",
+                     "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@4.1.0/"):
+            try:
+                with urlopen(base + target.name, timeout=12) as response:
+                    raw = response.read(8_000_000)
+                if hashlib.sha256(raw).hexdigest() != checksum:
+                    raise ValueError("OCR model checksum mismatch")
+                tmp = target.with_suffix(".tmp")
+                tmp.write_bytes(raw)
+                tmp.replace(target)
+                break
+            except (OSError, ValueError) as error:
+                logger.warning("OCR model %s: %s", lang, error)
+        else:
+            raise RuntimeError(f"Cannot install OCR model {lang}")
+    return str(_MODEL_DIR)
+
+
+def _engine():
+    from tesserocr import PyTessBaseAPI
+    return PyTessBaseAPI(path=_models(), lang="rus+eng", psm=6)
+
+
+def check_ocr():
+    from PIL import Image, ImageDraw, ImageFont
+
+    with _engine() as api, Image.new("RGB", (350, 90), "white") as sample:
+        ImageDraw.Draw(sample).text((10, 10), "12345", font=ImageFont.load_default(size=50), fill="black")
+        api.SetImage(sample)
+        if api.GetUTF8Text().strip() != "12345":
+            raise RuntimeError("OCR sample mismatch")
+        logger.info("OCR self-test passed: rus+eng")
+
+
+def _recognize(raw: bytes) -> str:
+    chunks = []
+    with _engine() as api:
+        for image in _prepare_variants(raw):
+            with image:
+                api.SetImage(image)
+                chunks.append(api.GetUTF8Text())
     return "\n".join(chunks)
 
 
@@ -89,8 +141,8 @@ async def image_text(bot: Any, message: Any) -> str:
         if not raw:
             return ""
 
-        text = await asyncio.to_thread(_recognize, raw)
-        return text
+        async with _ocr_lock:
+            return await asyncio.to_thread(_recognize, raw)
     except Exception as error:
         # Ошибка OCR не должна останавливать весь бот.
         logger.exception("Не удалось проверить изображение через OCR: %r", error)
