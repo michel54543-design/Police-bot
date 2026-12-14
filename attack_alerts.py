@@ -21,11 +21,11 @@ import stats
 logger = logging.getLogger("police.attack_alerts")
 BASE_URL = "https://wekings.online/"
 START_URL = urljoin(BASE_URL, "start")
-LOCAL_TZ = ZoneInfo("Europe/Chisinau")
+LOCAL_TZ = ZoneInfo("Europe/Moscow")
 CHECK_INTERVAL_SECONDS = 30
 THRESHOLDS = (60, 30, 5)
 THRESHOLD_BANDS = {60: (30, 60), 30: (5, 30), 5: (0, 5)}
-FETCH_TIMES = ((0, 2), (0, 7), (0, 12), (0, 22))
+FETCH_TIMES = ((0, 1), (0, 2), (0, 5), (0, 10))
 STATE_FILE = Path(__file__).resolve().parent / "attack_alerts_state.json"
 SCHEDULE_FILE = Path(__file__).resolve().parent / "attack_schedule.json"
 
@@ -180,7 +180,7 @@ def _today_schedule():
 async def schedule_status_text():
     data = _today_schedule()
     now = datetime.now(timezone.utc)
-    lines = ["Расписание нападений на сегодня"]
+    lines = ["Расписание нападений на сегодня (МСК)"]
     for name, value in (("🔴🐉 Дракон", data.get("dragon_at")), ("🟢🐍 Морской Змей", data.get("serpent_at"))):
         at=_parse_time(value)
         if not at or at <= now:
