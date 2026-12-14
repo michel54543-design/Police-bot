@@ -351,3 +351,38 @@ async def handle_bad_language(bot: Bot, message: Message, addressed_to_bot: bool
         asyncio.create_task(temporary_mute(bot, message.chat.id, message.from_user.id))
 
     return True
+
+
+def direct_bot_insult(message: Message, bot_id: int, username: str) -> bool:
+    """Только прямое обращение или ответ самому боту."""
+    if message.forward_origin:
+        return False
+    text = (message.text or message.caption or "").casefold().replace("ё", "е")
+    if not re.search(r"\bна\s*хуй\b", text) or is_meta_discussion(text):
+        return False
+    if re.search(r'[«»"“”„\x27]', text) or "?" in text:
+        return False
+    text = " ".join(words_for_check(text))
+    name = r"бот|полис|полицейский|police(?: bot)?|викинг вахтер"
+    if username:
+        name += "|@" + re.escape(username.casefold())
+    target = f"(?:{name})"
+    phrase = r"(?:иди|идите|пошел|пошла|пошли|пойди|вали)(?: ты| вы)? на ?хуй"
+    prefix = r"(?:(?:да|ну|а|ты) )*"
+    if re.fullmatch(prefix + rf"(?:{target} (?:{prefix}{phrase}|на ?хуй)|{phrase} {target})", text):
+        return True
+    reply = message.reply_to_message
+    return bool(reply and reply.from_user and reply.from_user.id == bot_id
+                and re.fullmatch(prefix + rf"(?:{phrase}|на ?хуй)", text))
+
+
+async def mute_for_bot_insult(bot: Bot, message: Message) -> None:
+    try:
+        await bot.restrict_chat_member(
+            chat_id=message.chat.id, user_id=message.from_user.id,
+            permissions=mute_permissions(), until_date=int(time.time()) + 600,
+        )
+    except Exception:
+        logger.exception("Cannot apply 10-minute bot insult mute")
+        return
+    await safe_reply(message, "🔇 Мут на 10 минут за оскорбление бота.")

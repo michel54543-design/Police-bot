@@ -211,6 +211,10 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
                 or not user or user.is_bot or message.sender_chat):
             return await handler(message, data)
         chat_id = message.chat.id
+        if moderation.direct_bot_insult(message, BOT_ID, BOT_USERNAME):
+            if not await is_admin(bot, chat_id, user.id):
+                await moderation.mute_for_bot_insult(bot, message)
+                return
         spam = newcomer_guard.vacancy(message.text or message.caption or "")
         new = newcomer_guard.active(chat_id, user.id)
         if spam or new:
