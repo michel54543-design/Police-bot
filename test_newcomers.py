@@ -100,3 +100,20 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
         self.bot.get_chat_member.return_value = Obj(status="administrator")
         await check(handler, msg.model_copy(update={"caption": AD}), {})
         handler.assert_awaited_once()
+
+
+class AddressTests(unittest.TestCase):
+    @patch.object(main, "BOT_USERNAME", "Udaliteli_bot")
+    @patch.object(main, "BOT_ID", 77)
+    def test_address(self):
+        msg = Obj(text="", caption=None, reply_to_message=None)
+        for text in ("вахтер", "Вахтёр", "ВАХТЕР, привет!", "Викинг-вахтёр", "@Udaliteli_bot"):
+            msg.text = text
+            self.assertTrue(main.is_bot_addressed(msg), text)
+        for text in ("бот", "Бот, привет!", "вахтёры", "вахтерская", "@Udaliteli_bot2"):
+            msg.text = text
+            self.assertFalse(main.is_bot_addressed(msg), text)
+        msg.reply_to_message = Obj(from_user=Obj(id=77))
+        self.assertTrue(main.is_bot_addressed(msg))
+        for name in ("вахтер", "вахтёр"):
+            self.assertEqual(main.conversation.detect_category(name, addressed=True), "call")

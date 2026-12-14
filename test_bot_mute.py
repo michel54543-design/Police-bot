@@ -12,13 +12,13 @@ class BotMuteTests(unittest.IsolatedAsyncioTestCase):
                    reply_to_message=Obj(from_user=Obj(id=target)) if target else None)
 
     def test_direct(self):
-        for text, target in [("Бот, пошёл нахуй!", None), ("@Udaliteli_bot иди на хуй", None),
-                             ("Иди нахуй", 7), ("Пошел ты нахуй, бот", None)]:
+        for text, target in [("Вахтёр, пошёл нахуй!", None), ("Бот, пошёл нахуй!", 7), ("@Udaliteli_bot иди на хуй", None),
+                             ("Иди нахуй", 7), ("Пошел ты нахуй, вахтер", None)]:
             self.assertTrue(moderation.direct_bot_insult(self.message(text, target), 7, "Udaliteli_bot"), text)
 
     def test_not_direct(self):
-        for text, target in [("Иди нахуй", 8), ("Иди нахуй", None), ("Бот, Петя пошёл нахуй", None),
-                             ("«Бот, иди нахуй»", None), ("Иди нахуй @player", 7), ("Бот ты дебил", None)]:
+        for text, target in [("Бот, иди нахуй", None), ("Бот, иди нахуй", 8), ("Иди нахуй", 8), ("Иди нахуй", None), ("Бот, Петя пошёл нахуй", None),
+                             ("«Вахтёр, иди нахуй»", None), ("Иди нахуй @player", 7), ("Бот ты дебил", None)]:
             self.assertFalse(moderation.direct_bot_insult(self.message(text, target), 7, "Udaliteli_bot"), text)
 
     async def test_duration(self):

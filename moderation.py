@@ -363,7 +363,11 @@ def direct_bot_insult(message: Message, bot_id: int, username: str) -> bool:
     if re.search(r'[«»"“”„\x27]', text) or "?" in text:
         return False
     text = " ".join(words_for_check(text))
-    name = r"бот|полис|полицейский|police(?: bot)?|викинг вахтер"
+    reply = message.reply_to_message
+    replying_to_bot = bool(reply and reply.from_user and reply.from_user.id == bot_id)
+    name = r"(?:викинг )?вахтер|полис|полицейский|police(?: bot)?"
+    if replying_to_bot:
+        name += "|бот"
     if username:
         name += "|@" + re.escape(username.casefold())
     target = f"(?:{name})"
@@ -371,9 +375,7 @@ def direct_bot_insult(message: Message, bot_id: int, username: str) -> bool:
     prefix = r"(?:(?:да|ну|а|ты) )*"
     if re.fullmatch(prefix + rf"(?:{target} (?:{prefix}{phrase}|на ?хуй)|{phrase} {target})", text):
         return True
-    reply = message.reply_to_message
-    return bool(reply and reply.from_user and reply.from_user.id == bot_id
-                and re.fullmatch(prefix + rf"(?:{phrase}|на ?хуй)", text))
+    return bool(replying_to_bot and re.fullmatch(prefix + rf"(?:{phrase}|на ?хуй)", text))
 
 
 async def mute_for_bot_insult(bot: Bot, message: Message) -> None:

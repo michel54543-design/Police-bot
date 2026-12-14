@@ -144,9 +144,9 @@ def looks_like_ad(message: Message, *, allow_plain_links: bool) -> bool:
 
 def is_bot_addressed(message: Message) -> bool:
     text = (message.text or message.caption or "").lower()
-    if BOT_USERNAME and f"@{BOT_USERNAME.lower()}" in text:
+    if BOT_USERNAME and re.search(rf"(?<!\w)@{re.escape(BOT_USERNAME.lower())}\b", text):
         return True
-    if re.search(r"(?:^|\s)(?:police(?:\s+bot)?|полис|полицейский|бот)(?:\s|$|[,.!?;:])", text):
+    if re.search(r"(?<![\w@])(?:вахт[её]р|police(?:\s+bot)?|полис|полицейский)\b", text):
         return True
     reply = message.reply_to_message
     return bool(reply and reply.from_user and reply.from_user.id == BOT_ID)
