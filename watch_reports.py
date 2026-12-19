@@ -76,12 +76,14 @@ def private_text(day, chat):
 
 async def send_private(bot, owner, chat, day):
     from aiogram.types import BufferedInputFile
+    from access_panel import menu
+    keyboard = menu(day, chat)
     text = private_text(day, chat)
     if len(text.encode()) <= 3800:
-        await bot.send_message(owner, text, parse_mode=None, disable_web_page_preview=True)
+        await bot.send_message(owner, text, reply_markup=keyboard, parse_mode=None, disable_web_page_preview=True)
     else:
         file = BufferedInputFile(text.encode("utf-8-sig"), filename=f"captcha_{day}_{chat}.txt")
-        await bot.send_document(owner, file, caption="\n".join(text.splitlines()[:3]))
+        await bot.send_document(owner, file, reply_markup=keyboard, caption="\n".join(text.splitlines()[:3]))
 
 
 async def deliver(bot, day):

@@ -23,6 +23,7 @@ import challenges
 import conversation
 import image_job_ad_filter
 import access_control
+import access_panel
 import watch_reports
 import join_manager
 import newcomer_guard
@@ -262,6 +263,10 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
     @dp.callback_query(F.data.startswith("access:"))
     async def decide_access(callback: CallbackQuery) -> None:
         await access_control.decide(bot, callback)
+
+    @dp.callback_query(F.data.startswith("panel:"))
+    async def access_menu(callback: CallbackQuery) -> None:
+        await access_panel.handle(bot, callback)
 
     @dp.message(Command("непрошли"))
     async def failed_checks(message: Message, command) -> None:

@@ -610,7 +610,7 @@ def start_timeout(bot: Bot, chat_id: int, user_id: int) -> None:
 
 async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
     user_id = user.id
-    watch_reports.record(chat_id, "attempt")
+    watch_reports.record(chat_id, "attempt", user_id)
     label = getattr(user, "full_name", "") or ""
     if getattr(user, "username", None):
         label += f" @{user.username}"
@@ -720,6 +720,7 @@ async def process_queued_user(bot: Bot, chat_id: int, user: User) -> None:
             permission = None
         if permission:
             if permission == "allow":
+                watch_reports.record(chat_id, "admitted", user.id)
                 newcomer_guard.record(chat_id, user.id)
                 await bot.send_message(chat_id, WELCOME_TEXT)
             return
@@ -907,7 +908,7 @@ async def pass_user(bot: Bot, chat_id: int, user_id: int) -> None:
         newcomer_guard.record(chat_id, user_id)
         await unrestrict_user(bot, chat_id, user_id)
         logging.info("PASSED chat_id=%s user_id=%s", chat_id, user_id)
-        watch_reports.record(chat_id, "passed")
+        watch_reports.record(chat_id, "passed", user_id)
         stats.increment("captcha_passed", chat_id=chat_id)
         if raid_mode:
             raid_passed += 1

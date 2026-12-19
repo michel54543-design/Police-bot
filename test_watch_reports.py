@@ -47,6 +47,7 @@ class Reports(unittest.IsolatedAsyncioTestCase):
         self.bot.send_message.assert_awaited_once()
         self.assertEqual(self.bot.send_message.await_args.args[0], -1)
         self.bot.send_document.assert_awaited_once()
+        self.assertIn("panel:open:", self.bot.send_document.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data)
         owner, file = self.bot.send_document.await_args.args
         self.assertEqual(owner, 77)
         self.assertEqual(file.data.decode("utf-8-sig").count("| ID "), 191)
