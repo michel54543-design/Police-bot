@@ -5,6 +5,7 @@ import random
 import secrets
 import newcomer_guard
 import access_control
+import watch_reports
 import time
 from pathlib import Path
 from typing import Any
@@ -136,10 +137,11 @@ def load_raid_state() -> None:
         logging.exception("RAID STATE LOAD ERROR: %r", error)
 
 
-def set_raid_mode(enabled: bool, forced: bool = False) -> None:
+def set_raid_mode(enabled: bool, forced: bool = False, chat_id=None) -> None:
     global raid_mode, raid_forced, raid_started_at, raid_total, raid_passed, raid_removed
     if enabled:
         if not raid_mode:
+            watch_reports.record(chat_id if chat_id and chat_id < 0 else raid_chat_id, "raid")
             raid_started_at = time.time()
             raid_total = raid_passed = raid_removed = 0
             logging.warning("ANTI RAID MODE ENABLED forced=%s", forced)
@@ -368,6 +370,7 @@ def state_rows() -> list[dict[str, Any]]:
                 "message_id": int(data.get("message_id", 0)),
                 "message_chat_id": int(data.get("message_chat_id", 0)),
                 "correct": int(data["correct"]),
+                "label": data.get("label", ""),
                 "challenge": data.get("challenge"),
                 "deadline": float(data["deadline"]),
                 "delivery": str(data.get("delivery", "private")),
@@ -555,6 +558,10 @@ async def kick_user(bot: Bot, chat_id: int, user_id: int, reason: str) -> int:
     global raid_removed
     expiry = 0
     data = pending.get((chat_id, user_id))
+    if data and reason in {"wrong_answer", "timeout"}:
+        outcome = "wrong" if reason == "wrong_answer" else (
+            "unopened" if data.get("delivery") == "waiting_private" else "late")
+        watch_reports.record(chat_id, outcome, user_id, data.get("label", ""))
     if data is not None and int(data.get("message_id", 0)):
         message_chat_id = int(data.get("message_chat_id", 0)) or chat_id
         await safe_delete_message(bot, message_chat_id, int(data["message_id"]))
@@ -563,6 +570,7 @@ async def kick_user(bot: Bot, chat_id: int, user_id: int, reason: str) -> int:
             end = int(time.time()) + 86400
             await bot.ban_chat_member(chat_id, user_id, until_date=end)
             expiry = end
+            watch_reports.record(chat_id, "day_ban")
         else:
             await bot.ban_chat_member(chat_id, user_id)
             await bot.unban_chat_member(chat_id, user_id)
@@ -602,6 +610,10 @@ def start_timeout(bot: Bot, chat_id: int, user_id: int) -> None:
 
 async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
     user_id = user.id
+    watch_reports.record(chat_id, "attempt")
+    label = getattr(user, "full_name", "") or ""
+    if getattr(user, "username", None):
+        label += f" @{user.username}"
     question, keyboard, correct = make_question()
     try:
         captcha_message = await bot.send_message(user_id, captcha_text(question), reply_markup=keyboard)
@@ -611,6 +623,7 @@ async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
             "message_id": 0,
             "message_chat_id": 0,
             "correct": correct,
+            "label": label,
             "challenge": question,
             "deadline": time.time() + HIDDEN_CAPTCHA_TIMEOUT_SECONDS,
             "delivery": "waiting_private",
@@ -624,6 +637,7 @@ async def send_captcha(bot: Bot, chat_id: int, user: User) -> bool:
         "message_id": captcha_message.message_id,
         "message_chat_id": user_id,
         "correct": correct,
+        "label": label,
         "challenge": question,
         "deadline": time.time() + CAPTCHA_TIMEOUT_SECONDS,
         "delivery": "private",
@@ -893,6 +907,7 @@ async def pass_user(bot: Bot, chat_id: int, user_id: int) -> None:
         newcomer_guard.record(chat_id, user_id)
         await unrestrict_user(bot, chat_id, user_id)
         logging.info("PASSED chat_id=%s user_id=%s", chat_id, user_id)
+        watch_reports.record(chat_id, "passed")
         stats.increment("captcha_passed", chat_id=chat_id)
         if raid_mode:
             raid_passed += 1
@@ -928,6 +943,7 @@ async def restore_pending(bot: Bot) -> None:
             "message_id": message_id,
             "message_chat_id": message_chat_id,
             "correct": correct,
+            "label": row.get("label", ""),
             "challenge": row.get("challenge"),
             "deadline": deadline,
             "delivery": delivery,

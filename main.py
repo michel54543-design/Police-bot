@@ -23,6 +23,7 @@ import challenges
 import conversation
 import image_job_ad_filter
 import access_control
+import watch_reports
 import join_manager
 import newcomer_guard
 import jokes
@@ -182,21 +183,17 @@ async def is_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
 
 
 async def daily_report_worker(bot: Bot) -> None:
-    """Надёжно отправляет суточную сводку один раз в 23:59 по Молдове."""
+    last_cleanup = None
     while True:
         now = datetime.now(MOLDOVA_TZ)
-        if now.hour == 23 and now.minute == 59 and not stats.report_already_sent():
-            delivered = False
-            report = stats.daily_report_text()
-            for chat_id in stats.chat_ids():
-                try:
-                    await bot.send_message(chat_id, report)
-                    delivered = True
-                except Exception as error:
-                    logger.exception("DAILY REPORT SEND ERROR chat_id=%s: %r", chat_id, error)
-            if delivered:
-                stats.mark_report_sent()
-                logger.info("DAILY REPORT SENT date=%s", now.date().isoformat())
+        try:
+            if last_cleanup != now.date():
+                watch_reports.cleanup()
+                last_cleanup = now.date()
+            if now.hour == 23 and now.minute == 59:
+                await watch_reports.deliver(bot, now.date().isoformat())
+        except Exception:
+            logger.exception("Daily report worker failed")
         await asyncio.sleep(10)
 
 
@@ -231,16 +228,21 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
             admin = await is_admin(bot, chat_id, user.id)
             data["checked_admin"] = admin
             if not admin:
+                image_ad = False
                 blocked = spam or newcomer_guard.restricted(message, BOT_USERNAME)
                 if not blocked and (message.photo or message.document):
                     ocr = await image_job_ad_filter.image_text(bot, message)
                     spam = newcomer_guard.vacancy(ocr)
-                    blocked = (spam or image_job_ad_filter.looks_like_job_ad_text(ocr)
+                    image_ad = (spam or image_job_ad_filter.looks_like_job_ad_text(ocr)
                                or any(phrase in ocr.lower() for phrase in AD_PHRASES))
+                    blocked = image_ad
                 if blocked:
-                    await safe_delete_message(bot, chat_id, message.message_id)
+                    deleted = await safe_delete_message(bot, chat_id, message.message_id)
+                    if deleted and (spam or image_ad or looks_like_ad(message, allow_plain_links=True)):
+                        watch_reports.record(chat_id, "ad_deleted")
                     if spam:
                         await bot.ban_chat_member(chat_id, user.id)
+                        watch_reports.record(chat_id, "ad_ban")
                     stats.increment("ads_removed", chat_id=chat_id)
                     return
         return await handler(message, data)
@@ -260,6 +262,10 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
     @dp.callback_query(F.data.startswith("access:"))
     async def decide_access(callback: CallbackQuery) -> None:
         await access_control.decide(bot, callback)
+
+    @dp.message(Command("непрошли"))
+    async def failed_checks(message: Message, command) -> None:
+        await watch_reports.requested(bot, message, (command.args or "").strip().lower() == "вчера")
 
     @dp.message(CommandStart())
     async def start_handler(message: Message) -> None:
@@ -327,7 +333,7 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
     async def raid_on(message: Message) -> None:
         if not message.from_user or (message.from_user.username or "").lower() not in {OWNER_USERNAME, YURA_USERNAME}:
             return
-        join_manager.set_raid_mode(True, forced=True)
+        join_manager.set_raid_mode(True, forced=True, chat_id=message.chat.id)
         await message.answer(join_manager.raid_status_text())
 
     @dp.message(Command("осадавыкл"))
@@ -483,7 +489,8 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
             if not detected_ad and message.photo and not newcomer_guard.active(message.chat.id, message.from_user.id):
                 detected_ad = await image_job_ad_filter.image_contains_job_ad(bot, message)
             if detected_ad:
-                await safe_delete_message(bot, message.chat.id, message.message_id)
+                if await safe_delete_message(bot, message.chat.id, message.message_id):
+                    watch_reports.record(message.chat.id, "ad_deleted")
                 stats.increment("ads_removed", chat_id=message.chat.id)
                 violations = register_ad_offense(message.chat.id, message.from_user.id)
                 logger.warning(
@@ -493,6 +500,7 @@ def register_handlers(dp: Dispatcher, bot: Bot) -> None:
                 if violations >= AD_OFFENSE_LIMIT:
                     try:
                         await bot.ban_chat_member(message.chat.id, message.from_user.id)
+                        watch_reports.record(message.chat.id, "ad_ban")
                         await bot.send_message(
                             message.chat.id,
                             f"🚫 Пользователь {message.from_user.mention_html()} заблокирован за повторную рекламу.",

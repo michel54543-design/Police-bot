@@ -196,15 +196,9 @@ def police_text() -> str:
     )
 
 
-def daily_report_text() -> str:
-    data = snapshot()
-    return (
-        "👮 Полицейская сводка за сегодня\n\n"
-        f"🛡 Прошли капчу: {data['captcha_passed']}\n\n"
-        f"🚫 Не прошли капчу: {data['captcha_failed']}\n\n"
-        f"🚷 Удалено рекламщиков: {data['ads_removed']}\n\n"
-        "📅 Через минуту начнётся статистика нового дня."
-    )
+def daily_report_text(chat_id: int, day: str) -> str:
+    from watch_reports import summary
+    return summary(day, chat_id)
 
 
 ensure_file()

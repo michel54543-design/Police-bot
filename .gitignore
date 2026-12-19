@@ -1,3 +1,4 @@
 access.sqlite3*
 .tessdata/
 __pycache__/
+watch_reports.sqlite3*

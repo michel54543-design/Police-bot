@@ -1,4 +1,5 @@
 import asyncio
+import watch_reports
 import logging
 import random
 import re
@@ -300,6 +301,7 @@ async def temporary_mute(bot: Bot, chat_id: int, user_id: int) -> None:
         print("Temporary mute error:", repr(error))
         return
 
+    watch_reports.record(chat_id, "mute")
     await asyncio.sleep(TEMP_MUTE_SECONDS)
 
     try:
@@ -387,4 +389,5 @@ async def mute_for_bot_insult(bot: Bot, message: Message) -> None:
     except Exception:
         logger.exception("Cannot apply 10-minute bot insult mute")
         return
+    watch_reports.record(message.chat.id, "mute")
     await safe_reply(message, "🔇 Мут на 10 минут за оскорбление бота.")

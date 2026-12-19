@@ -3,11 +3,12 @@ import random
 from typing import Any
 
 
-async def safe_delete_message(bot: Any, chat_id: int, message_id: int) -> None:
+async def safe_delete_message(bot: Any, chat_id: int, message_id: int) -> bool:
     try:
-        await bot.delete_message(chat_id=chat_id, message_id=message_id)
+        return bool(await bot.delete_message(chat_id=chat_id, message_id=message_id))
     except Exception as error:
         print("Ошибка удаления сообщения:", repr(error))
+        return False
 
 
 async def safe_send_message(bot: Any, chat_id: int, text: str, **kwargs: Any) -> Any | None:
